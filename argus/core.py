@@ -286,6 +286,8 @@ class Engine:
         self.db.commit()
 
     def state(self):
+        from .report import select
+
         with self.lock:
             now = int(time.time())
             chosen = self.watch()
@@ -327,6 +329,15 @@ class Engine:
                 indices=list(watch.INDEX),
                 missing=[s for s in scope if s not in self.q],
                 events=events,
+                highlights=[
+                    e["id"]
+                    for e in select(
+                        {
+                            "now": now,
+                            "events": [e for e in events if e["priority"] >= 55],
+                        }
+                    )
+                ],
                 books={s: b for s, b in self.books.items() if s in scope},
                 flows=flows,
                 status=self.status.copy(),

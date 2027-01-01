@@ -24,12 +24,18 @@ def select(state, pending=()):
     recent.sort(
         key=lambda e: (bool(e["related"]), e["priority"], e["ts"]), reverse=True
     )
-    items = []
-    for e in list(reversed(pending)) + recent:
-        if e["id"] not in {a["id"] for a in items}:
+    items = list(reversed(pending))[:3]
+    for diverse in (True, False):
+        for e in recent:
+            if len(items) >= 3:
+                return items
+            if any(
+                a["id"] == e["id"] or (e["sym"] and a["sym"] == e["sym"]) for a in items
+            ):
+                continue
+            if diverse and any(a["market"] == e["market"] for a in items):
+                continue
             items.append(e)
-        if len(items) == 3:
-            break
     return items
 
 

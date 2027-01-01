@@ -180,12 +180,8 @@ function list() {
 }
 function signals() {
   return (
-    data.events
-      .filter(
-        (e) => e.priority >= 55 && data.now - e.ts <= 86400 && data.now >= e.ts,
-      )
-      .sort((a, b) => b.priority - a.priority || b.ts - a.ts)
-      .slice(0, 3)
+    data.highlights
+      .map((id) => data.events.find((e) => e.id === id))
       .map(
         (e) =>
           `<button class="story" data-act="event" data-id="${e.id}"><div class="sub">${tag(e)} ${esc(e.market)} · ${time(e.ts)} · ${esc(e.source)}</div><h3>${esc(e.title)}</h3><p>${esc(e.entryPoint)}</p></button>`,

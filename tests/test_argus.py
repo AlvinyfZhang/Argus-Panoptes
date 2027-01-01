@@ -13,6 +13,23 @@ from argus.server import create
 
 
 class DataTest(unittest.TestCase):
+    def test_brief_diversity(self):
+        entries = [
+            dict(id=i, ts=100, market=m, sym=s, priority=90 - i, related=[])
+            for i, (m, s) in enumerate(
+                [
+                    ("加密", "BTC"),
+                    ("加密", "BTC"),
+                    ("加密", "ETH"),
+                    ("美股", "ABC"),
+                    ("港股", "00700"),
+                ]
+            )
+        ]
+        s = {"now": 101, "events": entries}
+        self.assertEqual([e["id"] for e in report.select(s)], [0, 3, 4])
+        self.assertEqual(report.select(s, [entries[2]])[0]["id"], 2)
+
     def test_import(self):
         self.assertEqual(
             watch.parse("ths", "\ufeff证券代码,名称\n600519,示例\n000001,示例"),
