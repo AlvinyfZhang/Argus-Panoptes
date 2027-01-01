@@ -149,6 +149,7 @@ function detail(e) {
  <h2>${esc(e.title)}</h2><p>${esc(e.summary || "此来源仅提供标题，详情请查看原文。")}</p>
  <div class="sub">优先分 ${e.priority}/100　研判置信度 ${e.confidence}　依据 ${esc(e.basis)}</div>
  <div class="box"><strong>信号</strong><p>${esc(e.signal)}</p><strong>风险</strong><p>${esc(e.risk)}</p><strong>跟进建议</strong><p>${esc(e.entryPoint)}</p></div>
+ ${e.review ? `<div class="box"><strong>模型复核 · ${esc(e.review.model)}</strong><p>${esc(e.review.signal)}</p><p>反证　${esc(e.review.risk)}</p><p>核实　${esc(e.review.check)}</p></div>` : ""}
  <p class="note">${esc(e.context || "")}</p><div class="sub">采集于 ${time(e.collectedAt, true)} ${esc(e.related.join(" · "))}</div>
  <p class="note">规则分析可能误判否定、语境或同名主体。优先分用于信息排序，与收益概率无关。</p>
  ${e.url ? `<a class="primary" rel="noreferrer" target="_blank" href="${esc(e.url)}">查看原文 ↗</a>` : ""} ${e.sym && !data.watch.includes(e.sym) ? btn("加入自选", "add", e.sym, "outline") : ""}`,
@@ -382,6 +383,7 @@ function settings() {
   modal(
     "接入与预警设置",
     `<form id="settingsForm">
+ <div class="row">${btn("绑定飞书和微信", "receivers", "", "primary")}${btn("模型复核 · Grok / DeepSeek", "models", "", "outline")}</div>
  <p class="note">仅保存在本机 data 目录，凭据以明文存储。留空保留原配置，单独填 - 清除。请勿填写登录密码、交易密码或 Cookie。</p>
  <details open><summary>简报推送</summary>
  ${field("feishu", "飞书群自定义机器人 Webhook", "https://open.feishu.cn/open-apis/bot/v2/hook/…")}${field("secret", "飞书签名密钥（可选）")}
@@ -419,6 +421,8 @@ async function load() {
     const initial = !data;
     data = await r.json();
     render(initial);
+    if (initial && location.hash === "#connect") receivers();
+    if (initial && location.hash === "#models") modelForm();
   } catch (e) {
     $("clock").textContent = "本机服务断开 · 界面数据已冻结";
     $("health").textContent = "连接异常";
@@ -438,6 +442,7 @@ document.addEventListener("input", (e) => {
   }
 });
 document.addEventListener("change", async (e) => {
+  if (e.target.id === "provider") return modelForm(e.target.value);
   if (e.target.id === "bookSelect") {
     bookSym = e.target.value;
     display();
@@ -458,6 +463,27 @@ document.addEventListener("submit", async (e) => {
   e.preventDefault();
   try {
     const body = Object.fromEntries(new FormData(e.target));
+    if (e.target.id === "modelForm") {
+      body.enabled = body.enabled === "on";
+      const msg = await post("model", body);
+      modelForm(body.provider);
+      return message(msg);
+    }
+    if (["feishuBind", "weixinBind"].includes(e.target.id)) {
+      body.channel = e.target.id === "feishuBind" ? "feishu" : "wechat";
+      const submit = e.target.querySelector("button[type=submit]");
+      submit.disabled = true;
+      try {
+        const msg = await post("connect", body);
+        e.target.reset();
+        const note = e.target.querySelector("small");
+        note.textContent = msg;
+        note.className = "down";
+      } finally {
+        submit.disabled = false;
+      }
+      return;
+    }
     body.auto = $("auto").checked;
     const m = await post("save", body);
     settings();
@@ -511,7 +537,18 @@ document.addEventListener("click", async (ev) => {
     }
     if (act === "import") return importForm();
     if (act === "settings") return settings();
+    if (act === "receivers") return receivers();
+    if (act === "models") return modelForm();
     b.disabled = true;
+    if (act === "probe") {
+      if (
+        confirm(
+          "向当前已保存的服务商发送一条模拟事件进行测试？可能产生少量 API 费用。",
+        )
+      )
+        message(await post("probe"));
+      return;
+    }
     let m;
     if (act === "add") m = await post("watch", { items: [id] });
     if (act === "merge")
@@ -542,3 +579,60 @@ document.addEventListener("click", async (ev) => {
 });
 load();
 setInterval(load, 5000);
+
+function receivers() {
+  const group =
+    "https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot?lang=zh-CN";
+  const wechat = "https://www.pushplus.plus/push1.html";
+  function status(k) {
+    const r = data.last_send[k];
+    if (!data.connected.includes(k)) return "待绑定";
+    return r
+      ? (r.ok ? "平台已接收" : "上次提交失败") + " · " + time(r.ts)
+      : "已保存";
+  }
+  modal(
+    "接收简报",
+    `<p>两边可以分开绑定。每次绑定将向该渠道发一份简报，并开启已保存渠道的定时推送和高分预警。</p>
+ <div class="box">涨跌幅 ±${data.config.day_pct}%　5 分钟 ±${data.config.rapid_pct}%　简报每 ${data.config.interval} 分钟</div>
+ <form id="weixinBind"><div class="row"><h3>① 个人微信</h3><small>${status("wechat")}</small></div>
+ <p><a href="${wechat}" target="_blank" rel="noreferrer">打开 PushPlus 一对一消息 ↗</a>，用微信扫码登录并按提示关注。若提示实名认证，请在官方页面自行办理。找到「用户 token」并点「一键复制」，粘贴到下面。</p>
+ <label>微信推送令牌<input type="password" name="wechat" required autocomplete="off" placeholder="粘贴从 PushPlus 复制的 token"></label>
+ <p class="note">个人微信简报由第三方 PushPlus 转发，不要输入微信密码。</p><button class="primary" type="submit">绑定微信并发首份简报</button></form>
+ <hr><form id="feishuBind"><div class="row"><h3>② 飞书专用群</h3><small>${status("feishu")}</small></div>
+ <p>在飞书新建「Argus 市场简报」群，只添加自己。群设置 → 群机器人 → 添加机器人 → 自定义机器人。名称填 Argus，安全关键词可填 Argus。复制机器人的 Webhook 地址。</p>
+ <label>飞书机器人地址<input type="password" name="feishu" required autocomplete="off" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/…"></label>
+ <label>仅开启签名校验时填写签名密钥<input type="password" name="secret" autocomplete="off" placeholder="未开启签名时留空"></label>
+ <button class="primary" type="submit">绑定飞书并发首份简报</button>　<a href="${group}" target="_blank" rel="noreferrer">飞书图文步骤 ↗</a></form>
+ <p class="note">请先确认群里没有其他人。凭据明文保存在本机，切勿发到聊天或公开仓库。可在接入设置暂停推送。</p>${btn("更多设置", "settings", "", "outline")}`,
+  );
+}
+function modelForm(provider = data.analysis.provider) {
+  const spec = data.analysis.profiles[provider],
+    status = data.analysis.status;
+  modal(
+    "模型复核",
+    `<form id="modelForm">
+ <p>规则引擎始终监测行情。开启后，新出现且达到 ${data.config.priority} 分的情报会交给所选模型补充分析，每分钟最多自动请求一次。</p>
+ <label>服务商<select name="provider" id="provider">${Object.entries(
+   data.analysis.profiles,
+ )
+   .map(
+     ([k, v]) =>
+       `<option value="${k}" ${k === provider ? "selected" : ""}>${esc(v.name)}</option>`,
+   )
+   .join("")}</select></label>
+ ${provider === "custom" ? `<label>请求协议<select name="protocol"><option value="chat">Chat Completions</option><option value="responses" ${spec.protocol === "responses" ? "selected" : ""}>Responses</option></select></label><label>完整请求地址<input name="endpoint" required value="${esc(spec.endpoint)}" placeholder="https://…/v1/chat/completions"></label>` : `<p class="note">${esc(spec.endpoint)}</p>`}
+ <label>模型 ID<input name="model" required value="${esc(spec.model)}" placeholder="账户有权使用的模型名称"></label>
+ <label>该服务商的 API Key<input name="key" type="password" autocomplete="off" placeholder="${spec.hasKey ? "已保存。留空保留，输入 - 清除" : "粘贴此服务商密钥，本地兼容服务可留空"}"></label>
+ <label class="check"><input type="checkbox" name="enabled" ${provider === data.analysis.provider && data.analysis.enabled ? "checked" : ""}>开启实时模型复核</label>
+ <p class="note">可能产生 API 费用。仅提交单条事件的标题、摘要、来源、标的、时间和公开行情背景。密钥明文保存在本机。更换自定义接口地址时需重填密钥。复核失败时仍保留规则分析。</p>
+ <div class="row"><button type="submit" class="primary">保存模型配置</button>${btn("测试已保存的模型", "probe", "", "outline")}</div>
+ <p class="note">${data.analysis.enabled ? "自动复核已开启" : "自动复核关闭"} · 排队 ${data.analysis.pending} 条　${status.ts ? time(status.ts) + (status.ok ? " 已复核" : " 复核失败，已使用规则") : ""}</p></form>`,
+  );
+}
+window.addEventListener("hashchange", () => {
+  if (!data) return;
+  if (location.hash === "#connect") receivers();
+  if (location.hash === "#models") modelForm();
+});

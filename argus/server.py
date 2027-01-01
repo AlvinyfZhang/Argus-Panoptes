@@ -3,7 +3,7 @@ from datetime import UTC
 
 from flask import Flask, Response, abort, jsonify, request
 
-from . import report, watch
+from . import models, report, watch
 
 
 def create(engine):
@@ -74,6 +74,51 @@ def create(engine):
             abort(400)
         origin = data.get("origin", "manual")
         try:
+            if op == "connect":
+                channel = data.get("channel")
+                if (
+                    channel not in ("feishu", "wechat")
+                    or not data.get(channel)
+                    or data.get(channel) == "-"
+                ):
+                    return jsonify(error="请先粘贴接收地址或个人微信令牌"), 400
+                if engine.settings.get("wecom"):
+                    return jsonify(
+                        error="已配置企业微信，请通过接入设置分别确认收件人"
+                    ), 400
+                values = {channel: data[channel], "auto": True}
+                if channel == "feishu":
+                    values["secret"] = data.get("secret") or "-"
+                engine.configure(values)
+                result = engine.send(True, only={channel})
+                if not result:
+                    return jsonify(message="已保存。当前有推送进行中，请稍后查看状态。")
+                if not result[channel]["ok"]:
+                    return jsonify(
+                        error="已保存，但提交失败。请检查地址、签名、权限或实名认证。"
+                    ), 400
+                return jsonify(message="平台已接收首份简报。请在对应应用确认收件。")
+            if op == "model":
+                engine.configure_model(data)
+                return jsonify(message="模型配置已保存")
+            if op == "probe":
+                cfg = engine.model
+                if not cfg.get("provider"):
+                    return jsonify(error="请先保存模型配置"), 400
+                try:
+                    models.review(
+                        cfg,
+                        dict(
+                            title="模拟事件：市场休市一天",
+                            category="接口测试",
+                            market="模拟",
+                        ),
+                    )
+                except Exception:
+                    return jsonify(
+                        error="测试未通过，请检查地址、密钥、模型名称及返回格式"
+                    ), 400
+                return jsonify(message="模型连通，已收到有效结构化回复")
             if op == "save":
                 engine.configure(data)
                 return jsonify(message="已保存到本机")
@@ -118,7 +163,7 @@ def create(engine):
             msg = (
                 str(e)
                 if type(e) == ValueError
-                and op in ("watch", "save", "sync")
+                and op in ("watch", "save", "sync", "model", "connect")
                 and not str(e).isascii()
                 else "请检查代码和填写格式"
             )

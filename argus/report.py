@@ -190,6 +190,16 @@ def payload(channel, s, c, pending=()):
         parts.append(
             f"【{e['direction']} · {e['market']}】{e['title'][:88]}\n{e['source']} · {clock(e['ts'])} · 研判置信度{e['confidence']}\n跟进  {e['entryPoint']}\n风险  {e['risk']}"
             + ("\n" + e["context"] if e.get("context") else "")
+            + (
+                "\n模型复核 · "
+                + e["review"]["model"]
+                + "　"
+                + e["review"]["signal"]
+                + "\n核实　"
+                + e["review"]["check"]
+                if e.get("review")
+                else ""
+            )
         )
     parts.append("北京时间 · 报价可能延迟 · 仅供研究，不自动交易")
     if channel == "feishu":

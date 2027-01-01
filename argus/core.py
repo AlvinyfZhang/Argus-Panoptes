@@ -11,11 +11,11 @@ from pathlib import Path
 import requests
 
 from . import feeds as f
-from . import signals, watch
+from . import models, signals, watch
 
 CONFIG = dict(
-    day_pct=3.0,
-    rapid_pct=1.5,
+    day_pct=2.0,
+    rapid_pct=1.0,
     stock_flow=5e8,
     crypto_flow=200000.0,
     priority=80,
@@ -91,6 +91,58 @@ class Engine:
         self.pending = []
         self.last_send = saved.get("last_send", {})
         self.sending = threading.Lock()
+        self.model = saved.get("model", {})
+        self.model_queue = collections.deque(maxlen=30)
+        self.model_status = {}
+        self.model_busy = False
+
+    def configure_model(self, data):
+        with self.lock:
+            config = models.configure(self.model, data)
+            self.save("model", config)
+            self.model = config
+            self.model_queue.clear()
+            self.model_status = {}
+
+    def review_one(self, config, item):
+        try:
+            result = models.review(config, item)
+            with self.lock:
+                if config is not self.model:
+                    return
+                self.db.execute(
+                    "UPDATE events SET v=json_set(v,'$.review',json(?)) WHERE id=?",
+                    (json.dumps(result, ensure_ascii=False), item["id"]),
+                )
+                self.db.commit()
+                self.model_status = dict(ok=True, ts=int(time.time()))
+        except Exception as exc:
+            with self.lock:
+                if config is self.model:
+                    self.model_status = dict(
+                        ok=False, ts=int(time.time()), error=error(exc)
+                    )
+        finally:
+            with self.lock:
+                self.model_busy = False
+
+    def dispatch_model(self, pool):
+        if (
+            not self.model.get("enabled")
+            or self.model_busy
+            or time.time() < self.due.get("model", 0)
+        ):
+            return
+        while self.model_queue:
+            item = self.model_queue.popleft()
+            if not 0 <= time.time() - item["ts"] <= 900:
+                continue
+            self.due["model"] = time.time() + 60
+            self.model_busy = True
+            flows = [d for batch in self.flows.values() for d in batch]
+            item = signals.combine(item.copy(), self.q, flows, int(time.time()))
+            pool.submit(self.review_one, self.model, item)
+            break
 
     def save(self, k, val):
         self.db.execute(
@@ -213,13 +265,16 @@ class Engine:
             (eid, e["ts"], json.dumps(e, ensure_ascii=False)),
         )
         if (
-            self.settings["auto"]
+            (self.settings["auto"] or self.model.get("enabled"))
             and self.start <= e["ts"] <= time.time()
             and time.time() - e["ts"] < 900
         ):
             item = signals.analyse(e, self.watch(), self.q)
             if item["priority"] >= self.settings["priority"]:
-                self.pending.append(item)
+                if self.settings["auto"]:
+                    self.pending.append(item)
+                if self.model.get("enabled"):
+                    self.model_queue.append(item)
 
     def ingest(self, key, kind, rows):
         now = int(time.time())
@@ -343,6 +398,12 @@ class Engine:
                 status=self.status.copy(),
                 running=list(self.running),
                 config=config,
+                analysis={
+                    **models.public(self.model),
+                    "status": self.model_status.copy(),
+                    "pending": len(self.model_queue),
+                    "busy": self.model_busy,
+                },
                 connected=[k for k in KEYS if self.settings.get(k)],
                 last_send=self.last_send.copy(),
             )
@@ -485,7 +546,7 @@ class Engine:
             self.db.commit()
             self.last_flush = time.time()
 
-    def send(self, manual=False):
+    def send(self, manual=False, only=None):
         from .report import deliver
 
         if not self.sending.acquire(blocking=False):
@@ -497,6 +558,8 @@ class Engine:
                 last = self.last_send.copy()
             due = []
             for k in ["feishu", "wechat", "wecom"]:
+                if only and k not in only:
+                    continue
                 if not config.get(k):
                     continue
                 prev = last.get(k, {})
@@ -565,6 +628,8 @@ class Engine:
                     self.pending = [
                         e for e in self.pending if time.time() - e["ts"] < 900
                     ][-100:]
+                    if not once:
+                        self.dispatch_model(pool)
                 if once:
                     break
                 if time.time() - self.last_flush > 60:

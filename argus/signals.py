@@ -170,7 +170,7 @@ def movement(q, history, now, config):
         None,
     )
     if prev:
-        delta = 100 * (q["last"] / prev[1] - 1)
+        delta = round(100 * (q["last"] / prev[1] - 1), 9)
         if abs(delta) >= config["rapid_pct"]:
             return alert(q, delta, "约5分钟")
     if abs(q["pct"]) >= config["day_pct"]:
